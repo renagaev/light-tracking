@@ -1,0 +1,50 @@
+import math
+
+from core.calibration import (
+    CalibrationController,
+    clamp_scene_offset,
+    map_offset_to_pan,
+)
+from core.models import FrameGeometry, FrameState
+
+
+def build_frame_state(scene_center=(200, 100), working_size=(400, 200)):
+    geometry = FrameGeometry(
+        frame_size=(1280, 720),
+        roi_origin=(640, 360),
+        roi_size=(640, 360),
+        working_origin=(640, 480),
+        working_size=working_size,
+    )
+    return FrameState(
+        geometry=geometry,
+        frame_bgr=None,
+        display_bgr=None,
+        fps=30.0,
+        scene_center=scene_center,
+    )
+
+
+def test_clamp_scene_offset_limits_to_minus_one_and_one():
+    assert clamp_scene_offset(-2.3) == -1.0
+    assert clamp_scene_offset(1.7) == 1.0
+
+
+def test_map_offset_to_pan_uses_scene_center_and_scale():
+    assert math.isclose(map_offset_to_pan(0.0, center_pan=88.5, pan_scale=37.0), 88.5)
+    assert math.isclose(map_offset_to_pan(1.0, center_pan=88.5, pan_scale=37.0), 125.5)
+
+
+def test_calibration_controller_uses_click_x_relative_to_scene_center():
+    controller = CalibrationController()
+    frame_state = build_frame_state()
+
+    controller.set_mode("calibrate")
+    controller.set_manual_target((300, 120))
+
+    target = controller.build_target_state(frame_state)
+
+    assert target.interactive is True
+    assert target.target_point == (300, 120)
+    assert math.isclose(target.scene_offset_norm, 0.5)
+    assert math.isclose(target.pan_raw, 107.0)
