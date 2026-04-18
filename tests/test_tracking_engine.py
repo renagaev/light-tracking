@@ -57,3 +57,9 @@ def test_video_source_read_raises_runtime_error_when_frame_is_missing():
         assert str(error) == "Could not read video frame"
     else:
         raise AssertionError("VideoSource.read() should raise RuntimeError")
+
+
+def test_app_bootstrap_imports():
+    from app import build_app
+
+    assert callable(build_app)
