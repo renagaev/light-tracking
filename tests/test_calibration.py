@@ -1,12 +1,15 @@
 import math
 
+import numpy as np
+
 from core.calibration import (
     CalibrationController,
     clamp_scene_offset,
     map_offset_to_pan,
 )
 from core.light_controller import LightController
-from core.models import FrameGeometry, FrameState
+from core.models import FrameGeometry, FrameState, TargetState
+from ui.overlays import draw_overlays
 
 
 def build_frame_state(scene_center=(200, 100), working_size=(400, 200)):
@@ -66,3 +69,21 @@ def test_light_controller_sends_pan_to_expected_osc_path():
     controller.send_pan(91.25)
 
     assert client.messages == [("/fixture/MH8/overrides/panAngle", 91.25)]
+
+
+def test_draw_overlays_marks_scene_center_and_target():
+    image = np.zeros((200, 400, 3), dtype=np.uint8)
+    frame_state = build_frame_state()
+    target_state = TargetState(
+        mode="calibrate",
+        target_point=(300, 120),
+        scene_offset_norm=0.5,
+        pan_raw=107.0,
+        pan_smoothed=107.0,
+        status_text="scene x: 0.50",
+        interactive=True,
+    )
+
+    result = draw_overlays(image, frame_state, target_state)
+
+    assert result.sum() > 0
