@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(slots=True)
+class FrameGeometry:
+    frame_size: tuple[int, int]
+    roi_origin: tuple[int, int]
+    roi_size: tuple[int, int]
+    working_origin: tuple[int, int]
+    working_size: tuple[int, int]
+
+
+@dataclass(slots=True)
+class FrameState:
+    geometry: FrameGeometry
+    frame_bgr: Any
+    display_bgr: Any
+    fps: float
+    tv_centers: list[tuple[int, int]] = field(default_factory=list)
+    scene_center: tuple[int, int] | None = None
+    auto_target: tuple[int, int] | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class TargetState:
+    mode: str
+    target_point: tuple[int, int] | None
+    scene_offset_norm: float | None
+    pan_raw: float | None
+    pan_smoothed: float | None
+    status_text: str
+    interactive: bool
+    osc_error: str | None = None
