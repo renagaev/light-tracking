@@ -55,6 +55,20 @@ def test_calibration_controller_uses_click_x_relative_to_scene_center():
     assert math.isclose(target.pan_raw, 107.0)
 
 
+def test_calibration_controller_uses_auto_target_in_auto_mode():
+    controller = CalibrationController()
+    frame_state = build_frame_state()
+    frame_state.auto_target = (250, 110)
+
+    target = controller.build_target_state(frame_state)
+
+    assert target.mode == "auto"
+    assert target.interactive is False
+    assert target.target_point == (250, 110)
+    assert math.isclose(target.scene_offset_norm, 0.25)
+    assert math.isclose(target.pan_raw, 97.75)
+
+
 class RecordingClient:
     def __init__(self):
         self.messages = []

@@ -30,14 +30,22 @@ class CalibrationController:
 
     def build_target_state(self, frame_state: FrameState) -> TargetState:
         if self.mode != "calibrate":
-            return TargetState(
-                mode=self.mode,
-                target_point=frame_state.auto_target,
-                scene_offset_norm=None,
-                pan_raw=None,
-                pan_smoothed=self.last_pan_smoothed,
-                status_text="Auto mode",
+            if frame_state.scene_center is None or frame_state.auto_target is None:
+                return TargetState(
+                    mode="auto",
+                    target_point=frame_state.auto_target,
+                    scene_offset_norm=None,
+                    pan_raw=None,
+                    pan_smoothed=self.last_pan_smoothed,
+                    status_text="Auto target not available",
+                    interactive=False,
+                )
+            return self._target_state_from_point(
+                mode="auto",
+                point=frame_state.auto_target,
+                frame_state=frame_state,
                 interactive=False,
+                empty_status="Auto target not available",
             )
 
         if frame_state.scene_center is None:
@@ -62,8 +70,36 @@ class CalibrationController:
                 interactive=True,
             )
 
+        return self._target_state_from_point(
+            mode="calibrate",
+            point=self.manual_target,
+            frame_state=frame_state,
+            interactive=True,
+            empty_status="Click inside the scene to calibrate",
+        )
+
+    def _target_state_from_point(
+        self,
+        *,
+        mode: str,
+        point: tuple[int, int] | None,
+        frame_state: FrameState,
+        interactive: bool,
+        empty_status: str,
+    ) -> TargetState:
+        if point is None or frame_state.scene_center is None:
+            return TargetState(
+                mode=mode,
+                target_point=point,
+                scene_offset_norm=None,
+                pan_raw=None,
+                pan_smoothed=self.last_pan_smoothed,
+                status_text=empty_status,
+                interactive=interactive,
+            )
+
         scene_x, _ = frame_state.scene_center
-        target_x, _ = self.manual_target
+        target_x, _ = point
         working_width, _ = frame_state.geometry.working_size
         offset = (target_x - scene_x) / (working_width / 2.0)
         scene_offset_norm = clamp_scene_offset(offset)
@@ -79,11 +115,11 @@ class CalibrationController:
         self.last_pan_smoothed = pan_smoothed
 
         return TargetState(
-            mode="calibrate",
-            target_point=self.manual_target,
+            mode=mode,
+            target_point=point,
             scene_offset_norm=scene_offset_norm,
             pan_raw=pan_raw,
             pan_smoothed=pan_smoothed,
             status_text=f"scene x: {scene_offset_norm:.2f}",
-            interactive=True,
+            interactive=interactive,
         )
