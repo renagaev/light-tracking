@@ -5,6 +5,7 @@ from core.calibration import (
     clamp_scene_offset,
     map_offset_to_pan,
 )
+from core.light_controller import LightController
 from core.models import FrameGeometry, FrameState
 
 
@@ -48,3 +49,20 @@ def test_calibration_controller_uses_click_x_relative_to_scene_center():
     assert target.target_point == (300, 120)
     assert math.isclose(target.scene_offset_norm, 0.5)
     assert math.isclose(target.pan_raw, 107.0)
+
+
+class RecordingClient:
+    def __init__(self):
+        self.messages = []
+
+    def send_message(self, path, value):
+        self.messages.append((path, value))
+
+
+def test_light_controller_sends_pan_to_expected_osc_path():
+    client = RecordingClient()
+    controller = LightController(client=client)
+
+    controller.send_pan(91.25)
+
+    assert client.messages == [("/fixture/MH8/overrides/panAngle", 91.25)]
