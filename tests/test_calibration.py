@@ -9,6 +9,7 @@ from core.calibration import (
 )
 from core.light_controller import LightController
 from core.models import FrameGeometry, FrameState, TargetState
+from ui.tk_app import canvas_to_working_point
 from ui.overlays import draw_overlays
 
 
@@ -87,3 +88,21 @@ def test_draw_overlays_marks_scene_center_and_target():
     result = draw_overlays(image, frame_state, target_state)
 
     assert result.sum() > 0
+
+
+def test_canvas_to_working_point_maps_canvas_coordinates_back_to_scene():
+    point = canvas_to_working_point(
+        canvas_point=(320, 120),
+        canvas_size=(640, 240),
+        working_size=(640, 240),
+    )
+    assert point == (320, 120)
+
+
+def test_canvas_to_working_point_scales_non_native_canvas_size():
+    point = canvas_to_working_point(
+        canvas_point=(160, 60),
+        canvas_size=(320, 120),
+        working_size=(640, 240),
+    )
+    assert point == (320, 120)
