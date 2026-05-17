@@ -11,3 +11,6 @@ class LightController:
 
     def send_pan(self, value: float) -> None:
         self.client.send_message("/fixture/MH8/overrides/panAngle", value)
+
+    def send_tilt(self, value: float) -> None:
+        self.client.send_message("/fixture/MH8/overrides/tiltAngle", value)

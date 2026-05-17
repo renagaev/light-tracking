@@ -19,9 +19,11 @@ class FrameState:
     frame_bgr: Any
     display_bgr: Any
     fps: float
+    tv_height: float
+    tv_width: float
     tv_centers: list[tuple[int, int]] = field(default_factory=list)
     scene_center: tuple[int, int] | None = None
-    auto_target: tuple[int, int] | None = None
+    person_boxes: list[tuple[int, int, int, int]] | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -31,7 +33,7 @@ class TargetState:
     target_point: tuple[int, int] | None
     scene_offset_norm: float | None
     pan_raw: float | None
-    pan_smoothed: float | None
+    tilt_raw: float | None
     status_text: str
     interactive: bool
     osc_error: str | None = None

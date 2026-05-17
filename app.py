@@ -7,7 +7,7 @@ from core.light_controller import LightController
 from core.tracking_engine import TrackingEngine
 from core.video_source import VideoSource
 from ui.tk_app import TkTrackingApp
-
+from time import time
 
 def _find_project_file(filename: str) -> str:
     current = Path(__file__).resolve().parent
@@ -19,8 +19,14 @@ def _find_project_file(filename: str) -> str:
 
 
 def build_app():
-    video_source = VideoSource(source=1)
+    start = time()
+    video_source = VideoSource()
+    video_loaded = time()
     tracking_engine = TrackingEngine(model_path=_find_project_file("yolo26s.pt"))
+    engine_loaded = time()
+
+    print("video", video_loaded - start)
+    print("tracking", engine_loaded - video_loaded)
     calibration = CalibrationController()
     light_controller = LightController()
     return TkTrackingApp(
