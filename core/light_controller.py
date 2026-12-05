@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 class LightController:
-    def __init__(self, host="192.168.1.41", port=21600, *, client=None):
+    def __init__(self, host="127.0.0.1", port=21600, *, client=None):
         if client is None:
             from pythonosc import udp_client
 

@@ -35,12 +35,12 @@ def fit_preview_to_canvas(image_size: tuple[int, int], canvas_size: tuple[int, i
 
 
 def canvas_to_working_point(
-    canvas_point: tuple[int, int],
-    canvas_size: tuple[int, int],
-    working_size: tuple[int, int],
-    *,
-    preview_offset: tuple[int, int] = (0, 0),
-    preview_size: tuple[int, int] | None = None,
+        canvas_point: tuple[int, int],
+        canvas_size: tuple[int, int],
+        working_size: tuple[int, int],
+        *,
+        preview_offset: tuple[int, int] = (0, 0),
+        preview_size: tuple[int, int] | None = None,
 ) -> tuple[int, int]:
     canvas_x, canvas_y = canvas_point
     working_width, working_height = working_size
@@ -84,13 +84,13 @@ def build_status_text(target_state: TargetState, *, light_output_enabled: bool) 
 
 class TkTrackingApp:
     def __init__(
-        self,
-        *,
-        video_source,
-        tracking_engine,
-        calibration_controller,
-        light_controller,
-        title: str = "Осветитель 3000",
+            self,
+            *,
+            video_source,
+            tracking_engine,
+            calibration_controller,
+            light_controller,
+            title: str = "Осветитель 3000",
     ) -> None:
         self.video_source = video_source
         self.tracking_engine = tracking_engine
@@ -102,7 +102,7 @@ class TkTrackingApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.mode_var = tk.StringVar(value="auto")
-        self.light_output_var = tk.BooleanVar(value=True)
+        self.light_output_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Starting camera...")
         self.light_var = tk.StringVar(value="pan: --, tilt: --")
 
@@ -127,6 +127,12 @@ class TkTrackingApp:
         self.canvas = tk.Canvas(self.root, width=640, height=240, bg="black", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 12))
         self.canvas.bind("<Button-1>", self._on_canvas_click)
+
+        # Bind arrow keys
+        self.root.bind("<Left>", self._on_arrow_key)
+        self.root.bind("<Right>", self._on_arrow_key)
+        self.root.bind("<Up>", self._on_arrow_key)
+        self.root.bind("<Down>", self._on_arrow_key)
 
         self._frame_index = 0
         self._last_tick = time.perf_counter()
@@ -228,6 +234,39 @@ class TkTrackingApp:
             preview_size=self._preview_layout.size,
         )
         self.calibration_controller.set_manual_target(working_point)
+
+    def _on_arrow_key(self, event) -> None:
+        """Move manual target with arrow keys."""
+        if self._latest_frame_state is None or not self._latest_target_state.interactive:
+            return
+
+        # Get current manual target or use center of working area
+        current_target = self.calibration_controller.manual_target
+        if current_target is None:
+            working_width, working_height = self._latest_frame_state.geometry.working_size
+            current_target = (working_width // 2, working_height // 2)
+
+        # Calculate step size (1% of working area dimensions)
+        working_width, working_height = self._latest_frame_state.geometry.working_size
+        step_x = max(1, working_width // 100)
+        step_y = max(1, working_height // 100)
+
+        # Apply movement based on key
+        x, y = current_target
+        if event.keysym == "Left":
+            x -= step_x
+        elif event.keysym == "Right":
+            x += step_x
+        elif event.keysym == "Up":
+            y -= step_y
+        elif event.keysym == "Down":
+            y += step_y
+
+        # Clamp to working area bounds
+        x = max(0, min(working_width - 1, x))
+        y = max(0, min(working_height - 1, y))
+
+        self.calibration_controller.set_manual_target((x, y))
 
     def _on_close(self) -> None:
         self._closed = True

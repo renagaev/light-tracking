@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-from supervision import ColorPalette
 
 from core.models import FrameGeometry, FrameState
 
@@ -32,13 +31,13 @@ def compute_geometry(*, frame_width: int, frame_height: int) -> FrameGeometry:
 def choose_scene_center(detections) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], tuple[
     int, int]] | None:
     tv_boxes = [box for class_id, box in detections if int(class_id) == 62]
+    tv_boxes = [box for box in tv_boxes if box[2] - box[0] > 50] # фильтруем узкие тв
     if len(tv_boxes) < 2:
         return None
 
     ranked = sorted(
-        ((max(0, (box[2] - box[0]) * (box[3] - box[1])), box) for box in tv_boxes),
+        ((box[1], box) for box in tv_boxes), # берем самые высокие тв
         key=lambda item: item[0],
-        reverse=True,
     )
     first_box = ranked[0][1]
     second_box = ranked[1][1]
