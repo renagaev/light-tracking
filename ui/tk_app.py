@@ -269,7 +269,7 @@ class TkTrackingApp:
 
         self.calibration_controller.set_manual_target((x, y))
 
-    def _on_space(self):
+    def _on_space(self, event):
         if self.mode_var.get() == "auto":
             self.mode_var.set("manual")
             self._sync_mode()
