@@ -133,6 +133,7 @@ class TkTrackingApp:
         self.root.bind("<Right>", self._on_arrow_key)
         self.root.bind("<Up>", self._on_arrow_key)
         self.root.bind("<Down>", self._on_arrow_key)
+        self.root.bind("<Space>", self._)
 
         self._frame_index = 0
         self._last_tick = time.perf_counter()
@@ -267,6 +268,11 @@ class TkTrackingApp:
         y = max(0, min(working_height - 1, y))
 
         self.calibration_controller.set_manual_target((x, y))
+
+    def _on_space(self):
+        if self.mode_var.get() == "auto":
+            self.mode_var.set("manual")
+            self._sync_mode()
 
     def _on_close(self) -> None:
         self._closed = True
