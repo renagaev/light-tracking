@@ -133,7 +133,7 @@ class TkTrackingApp:
         self.root.bind("<Right>", self._on_arrow_key)
         self.root.bind("<Up>", self._on_arrow_key)
         self.root.bind("<Down>", self._on_arrow_key)
-        self.root.bind("<Space>", self._)
+        self.root.bind("<Space>", self._on_space)
 
         self._frame_index = 0
         self._last_tick = time.perf_counter()
