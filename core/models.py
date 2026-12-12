@@ -32,9 +32,17 @@ class FrameState:
 class TargetState:
     mode: str
     target_point: tuple[int, int] | None
-    scene_offset_norm: float | None
+    # Where the light should go (scene offset, relative to the screen size).
+    scene_offset_norm: tuple[float, float] | None
+    # pan/tilt sent to the fixture. After core.beam_motion.apply_beam these follow
+    # the beam (current light position), not the target.
     pan_raw: float | None
     tilt_raw: float | None
     status_text: str
     interactive: bool
     osc_error: str | None = None
+    # Current light position while it travels toward scene_offset_norm.
+    beam_offset_norm: tuple[float, float] | None = None
+    # pan/tilt of the target itself, for display.
+    target_pan_raw: float | None = None
+    target_tilt_raw: float | None = None
