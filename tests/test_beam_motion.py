@@ -1,7 +1,39 @@
 import math
 
-from core.beam_motion import DEFAULT_MAX_SPEED, SETTLE_DISTANCE, BeamMotion, apply_beam
+from core.beam_motion import (
+    DEFAULT_MAX_SPEED,
+    MAX_SPEED_FACTOR,
+    MIN_SPEED_FACTOR,
+    SETTLE_DISTANCE,
+    BeamMotion,
+    apply_beam,
+    crossing_time,
+)
 from core.models import TargetState
+
+
+def time_to_cross(factor: float) -> float:
+    motion = BeamMotion()
+    motion.set_speed_factor(factor)
+    motion.update((-7.0, 0.0), 0.0)
+    now = 0.0
+    while motion.position != (7.0, 0.0) and now < 60:
+        now += 1 / 60
+        motion.update((7.0, 0.0), now)
+    return now
+
+
+def test_speed_factor_scales_travel_time_and_matches_estimate():
+    slow, default, fast = time_to_cross(0.5), time_to_cross(1.0), time_to_cross(2.0)
+    assert slow > default > fast
+    for factor, measured in ((0.5, slow), (1.0, default), (2.0, fast)):
+        assert abs(measured - crossing_time(factor)) < 0.5
+
+
+def test_speed_factor_is_clamped():
+    motion = BeamMotion()
+    assert motion.set_speed_factor(100) == MAX_SPEED_FACTOR
+    assert motion.set_speed_factor(0) == MIN_SPEED_FACTOR
 
 
 def run(motion: BeamMotion, target, seconds: float, start: float = 0.0, dt: float = 1 / 60):

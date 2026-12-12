@@ -39,6 +39,22 @@ DEFAULT_TARGET_SMOOTHING = 0.15
 MAX_STEP = 0.1  # s; longer gaps (window dragged, app paused) are clamped
 SUBSTEP = 1 / 240  # s; integration step for stability
 
+# Operator speed control: one multiplier for speed, acceleration and approach
+# rate, so the motion keeps its shape (soft start and stop) at any speed.
+MIN_SPEED_FACTOR = 0.25
+MAX_SPEED_FACTOR = 3.0
+STAGE_WIDTH = 14.0  # scene-offset units, edge to edge of the stage
+
+
+def crossing_time(factor: float, distance: float = STAGE_WIDTH) -> float:
+    """Seconds the beam needs to travel ``distance`` from rest to rest at ``factor``."""
+    speed = DEFAULT_MAX_SPEED * factor
+    accel = DEFAULT_MAX_ACCEL * factor
+    ramp_distance = speed * speed / accel  # accelerate + brake
+    if distance >= ramp_distance:
+        return distance / speed + speed / accel
+    return 2 * (distance / accel) ** 0.5
+
 
 @dataclass(slots=True)
 class BeamMotion:
@@ -50,6 +66,14 @@ class BeamMotion:
     velocity: Offset = (0.0, 0.0)
     _last_time: float | None = field(default=None, repr=False)
     _filtered: Offset | None = field(default=None, repr=False)
+
+    def set_speed_factor(self, factor: float) -> float:
+        """Scale speed, acceleration and approach rate together; returns the clamped factor."""
+        factor = min(max(factor, MIN_SPEED_FACTOR), MAX_SPEED_FACTOR)
+        self.max_speed = DEFAULT_MAX_SPEED * factor
+        self.max_accel = DEFAULT_MAX_ACCEL * factor
+        self.stiffness = DEFAULT_STIFFNESS * factor
+        return factor
 
     def update(self, target: Offset | None, now: float) -> Offset | None:
         """Advance the beam toward ``target`` and return its new position.

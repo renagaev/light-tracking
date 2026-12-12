@@ -5,6 +5,7 @@ labels with click/hover bindings to keep the theme on every platform.
 """
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from typing import Callable
 
@@ -91,6 +92,81 @@ class StatusDot(tk.Canvas):
         if color != self._color:
             self._color = color
             self.itemconfigure(self._dot, fill=color)
+
+
+class Slider(tk.Canvas):
+    """Themed horizontal slider on a log scale (native ttk.Scale ignores colours on macOS).
+
+    ``on_change`` fires while dragging, ``on_release`` once when the drag ends.
+    """
+
+    HEIGHT = 20
+    KNOB_RADIUS = 7
+
+    def __init__(
+            self,
+            master: tk.Misc,
+            *,
+            width: int,
+            minimum: float,
+            maximum: float,
+            value: float,
+            on_change: Callable[[float], None],
+            on_release: Callable[[float], None],
+            bg: str,
+    ) -> None:
+        super().__init__(master, width=width, height=self.HEIGHT, bg=bg, highlightthickness=0, cursor="hand2")
+        self._width = width
+        self._min, self._max = minimum, maximum
+        self._on_change, self._on_release = on_change, on_release
+        self._value = self._clamp(value)
+        cy = self.HEIGHT / 2
+        left, right = self.KNOB_RADIUS, width - self.KNOB_RADIUS
+        self.create_line(left, cy, right, cy, fill=theme.SURFACE_3, width=4, capstyle=tk.ROUND)
+        self._fill = self.create_line(left, cy, left, cy, fill=theme.TEXT_2, width=4, capstyle=tk.ROUND)
+        r = self.KNOB_RADIUS
+        self._knob = self.create_oval(0, cy - r, 2 * r, cy + r, fill=theme.TEXT, outline=theme.SURFACE, width=2)
+        self.bind("<ButtonPress-1>", self._drag)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._release)
+        self._redraw()
+
+    @property
+    def value(self) -> float:
+        return self._value
+
+    def _clamp(self, value: float) -> float:
+        return min(max(value, self._min), self._max)
+
+    def _to_position(self, value: float) -> float:
+        span = math.log(self._max / self._min)
+        return math.log(value / self._min) / span
+
+    def _from_position(self, position: float) -> float:
+        position = min(max(position, 0.0), 1.0)
+        return self._min * (self._max / self._min) ** position
+
+    def _track_x(self, position: float) -> float:
+        return self.KNOB_RADIUS + position * (self._width - 2 * self.KNOB_RADIUS)
+
+    def _drag(self, event) -> None:
+        position = (event.x - self.KNOB_RADIUS) / max(self._width - 2 * self.KNOB_RADIUS, 1)
+        value = round(self._from_position(position), 2)
+        if value != self._value:
+            self._value = value
+            self._redraw()
+            self._on_change(value)
+
+    def _release(self, event) -> None:
+        self._drag(event)
+        self._on_release(self._value)
+
+    def _redraw(self) -> None:
+        x = self._track_x(self._to_position(self._value))
+        cy = self.HEIGHT / 2
+        r = self.KNOB_RADIUS
+        self.coords(self._fill, self.KNOB_RADIUS, cy, x, cy)
+        self.coords(self._knob, x - r, cy - r, x + r, cy + r)
 
 
 def keycap(master: tk.Misc, text: str, *, fonts: theme.Fonts) -> tk.Label:

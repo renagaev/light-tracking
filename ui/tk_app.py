@@ -11,12 +11,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from core.beam_motion import BeamMotion, apply_beam
+from core.beam_motion import MAX_SPEED_FACTOR, MIN_SPEED_FACTOR, BeamMotion, apply_beam, crossing_time
 from core.light_translation import translate_point_to_pan_tilt
 from core.models import FrameState, TargetState
 from ui import theme
-from ui.overlays import LEGEND_HEIGHT, SceneOverlay
-from ui.widgets import Card, InfoRow, PillButton, StatusDot, keycap, set_label
+from core.frame_worker import DisplayFrame, DisplaySpec, prepare_display
+from core.tracking_engine import compute_geometry
+from ui.overlays import LEGEND_HEIGHT, OverlayLayout, SceneOverlay
+from core.settings import load_settings, save_settings
+from ui.widgets import Card, InfoRow, PillButton, Slider, StatusDot, keycap, set_label
 
 # UI poll interval. Detection runs on FrameWorker's thread; the UI only picks up
 # the latest result, so this only bounds preview/OSC latency.
@@ -134,6 +137,33 @@ def maybe_send_pan(light_controller, target_state: TargetState, *, light_output_
     return target_state
 
 
+class UiProfile:
+    """Opt-in timing of the UI thread (``LIGHT_TRACKING_PROFILE=1``), printed every 5 s."""
+
+    INTERVAL = 5.0
+
+    def __init__(self, *, enabled: bool) -> None:
+        self.enabled = enabled
+        self._samples: dict[str, list[float]] = {}
+        self._since = time.perf_counter()
+
+    def add(self, name: str, seconds: float) -> None:
+        if self.enabled:
+            self._samples.setdefault(name, []).append(seconds)
+
+    def report(self) -> None:
+        if not self.enabled or time.perf_counter() - self._since < self.INTERVAL:
+            return
+        parts = []
+        for name, values in self._samples.items():
+            ordered = sorted(values)
+            p95 = ordered[int(len(ordered) * 0.95) - 1] if len(ordered) > 1 else ordered[0]
+            parts.append(f"{name}: {len(values) / self.INTERVAL:.0f}/s avg {sum(values) / len(values) * 1000:.1f} ms p95 {p95 * 1000:.1f} ms")
+        print("[ui] " + " | ".join(parts), flush=True)
+        self._samples.clear()
+        self._since = time.perf_counter()
+
+
 @dataclass(frozen=True, slots=True)
 class StatusView:
     title: str
@@ -201,6 +231,10 @@ class TkTrackingApp:
         self.fonts = theme.make_fonts(self.root)
 
         self._mode = "auto"
+        # Before the sidebar is built: the speed slider starts at the saved value.
+        self._settings = load_settings()
+        self._beam = BeamMotion()
+        self._beam_speed = self._beam.set_speed_factor(self._settings.beam_speed)
         self._light_output = False
 
         self._build_topbar(title)
@@ -241,9 +275,12 @@ class TkTrackingApp:
         self._photo_image: tk.PhotoImage | None = None
         self._frame_item: int | None = None
         self._frame_key: tuple | None = None
-        self._overlay_key: tuple | None = None
+        self._overlay_layout: OverlayLayout | None = None
+        self._legend_key: OverlayLayout | None = None
+        self._detections_key: tuple | None = None
+        self._marks_key: tuple | None = None
+        self._profile = UiProfile(enabled=os.environ.get("LIGHT_TRACKING_PROFILE") == "1")
         self._preview_layout = PreviewLayout(offset=(0, 0), size=(640, 240))
-        self._beam = BeamMotion()
         self._window_fitted = False
         self._closed = False
         self._set_initial_geometry()
@@ -335,13 +372,37 @@ class TkTrackingApp:
         )
         self._motion_hint.pack(fill=tk.X, pady=(4, 0), before=self._output_hint)
 
+        # Beam speed: saved between runs.
+        speed_row = tk.Frame(fixture_card.body, bg=theme.SURFACE)
+        speed_row.pack(fill=tk.X, pady=(12, 4))
+        # Speed is shown as a concrete time: how long the light takes to cross the stage.
+        tk.Label(speed_row, text="Проход сцены", font=self.fonts.small, bg=theme.SURFACE, fg=theme.TEXT_2).pack(
+            side=tk.LEFT
+        )
+        self._speed_value = tk.Label(
+            speed_row, text="", font=self.fonts.mono_small, bg=theme.SURFACE, fg=theme.TEXT_3
+        )
+        self._speed_value.pack(side=tk.RIGHT)
+        self._speed_slider = Slider(
+            fixture_card.body,
+            width=wrap,
+            minimum=MIN_SPEED_FACTOR,
+            maximum=MAX_SPEED_FACTOR,
+            value=self._beam_speed,
+            on_change=self._on_speed_change,
+            on_release=self._on_speed_release,
+            bg=theme.SURFACE,
+        )
+        self._speed_slider.pack(fill=tk.X)
+        self._show_speed(self._beam_speed)
+
         scene_card = Card(sidebar, "Сцена", fonts=self.fonts)
         scene_card.pack(fill=tk.X, pady=(CARD_GAP, 0))
         self._screens_row = InfoRow(scene_card.body, "Экраны", fonts=self.fonts)
         self._screens_row.pack(fill=tk.X)
         self._people_row = InfoRow(scene_card.body, "Люди в кадре", fonts=self.fonts)
         self._people_row.pack(fill=tk.X, pady=(4, 0))
-        self._offset_row = InfoRow(scene_card.body, "Смещение", fonts=self.fonts)
+        self._offset_row = InfoRow(scene_card.body, "Сдвиг", fonts=self.fonts)
         self._offset_row.pack(fill=tk.X, pady=(4, 0))
 
         # Hints sit right under the cards, so the panel is one compact block.
@@ -382,6 +443,22 @@ class TkTrackingApp:
         self._mode = mode
         self._sync_mode()
         self._refresh_controls()
+
+    def _on_speed_change(self, factor: float) -> None:
+        self._beam_speed = self._beam.set_speed_factor(factor)
+        self._show_speed(self._beam_speed)
+
+    def _on_speed_release(self, factor: float) -> None:
+        self._on_speed_change(factor)
+        self._save_settings()
+
+    def _show_speed(self, factor: float) -> None:
+        # A concrete number reads better than a multiplier: time to cross the stage.
+        set_label(self._speed_value, f"{crossing_time(factor):.0f} с")
+
+    def _save_settings(self) -> None:
+        self._settings.beam_speed = self._beam_speed
+        save_settings(self._settings)
 
     def _toggle_light_output(self) -> None:
         self._light_output = not self._light_output
@@ -426,20 +503,29 @@ class TkTrackingApp:
     def _sync_mode(self) -> None:
         self.calibration_controller.set_mode(self._mode)
 
-    def _schedule_next_frame(self) -> None:
+    def _schedule_next_frame(self, delay_ms: int = UI_TICK_MS) -> None:
         if not self._closed:
-            self.root.after(UI_TICK_MS, self._update_frame)
+            self.root.after(delay_ms, self._update_frame)
 
     def _update_frame(self) -> None:
+        started = time.perf_counter()
         try:
             self._tick()
         finally:
-            # Always reschedule: a transient camera/detection error must not freeze the UI loop.
-            self._schedule_next_frame()
+            elapsed = time.perf_counter() - started
+            self._profile.add("tick", elapsed)
+            self._profile.report()
+            # Keep a steady cadence: subtract the time this tick took. Always
+            # reschedule, so a transient camera/detection error never freezes the UI.
+            self._schedule_next_frame(max(1, UI_TICK_MS - int(elapsed * 1000)))
 
     def _tick(self) -> None:
         sequence, frame_state, error, detection_fps = self.frame_worker.latest()
-        set_label(self._fps_label, f"{detection_fps:.0f} fps" if frame_state is not None else "— fps")
+        frame_sequence, frame, camera_fps = self.frame_worker.latest_frame()
+        set_label(
+            self._fps_label,
+            f"видео {camera_fps:.0f} · детекция {detection_fps:.0f} fps" if frame_state is not None else "— fps",
+        )
         if frame_state is None:
             self._update_status(describe_status(None, self._latest_target_state, error))
             return
@@ -460,7 +546,7 @@ class TkTrackingApp:
         self._latest_target_state = target_state
 
         self._update_sidebar(frame_state, target_state, error)
-        self._render(sequence, frame_state, target_state)
+        self._render(frame_sequence, frame, sequence, frame_state, target_state)
 
     def _update_status(self, status: StatusView) -> None:
         self._status_dot.set(status.color)
@@ -506,46 +592,65 @@ class TkTrackingApp:
     def _canvas_size(self) -> tuple[int, int]:
         return max(self.canvas.winfo_width(), 1), max(self.canvas.winfo_height(), 1)
 
-    def _render(self, sequence: int, frame_state: FrameState, target_state: TargetState) -> None:
+    def _render(
+            self,
+            frame_sequence: int,
+            frame: np.ndarray | None,
+            detection_sequence: int,
+            frame_state: FrameState,
+            target_state: TargetState,
+    ) -> None:
+        """Redraw only what changed: video at camera rate, boxes per detection, marks per move."""
         canvas_size = self._canvas_size()
-        frame_key = (sequence, canvas_size)
-        if frame_key != self._frame_key:
-            # New detection frame or resized window: re-encode the video image.
-            self._frame_key = frame_key
-            self._overlay_key = None
-            self._render_frame(frame_state, canvas_size)
+        if frame is not None and (frame_sequence, canvas_size) != self._frame_key:
+            self._frame_key = (frame_sequence, canvas_size)
+            self._render_frame(frame, frame_sequence, canvas_size)
+        layout = self._overlay_layout
+        if layout is None:
+            return
 
-        # Markers move without a new frame (manual target, podium transition).
-        overlay_key = (
-            frame_key,
-            target_state.mode,
-            target_state.target_point,
-            target_state.scene_offset_norm,
-            target_state.beam_offset_norm,
-        )
-        if overlay_key != self._overlay_key:
-            self._overlay_key = overlay_key
-            self._overlay.draw(
-                frame_state,
-                target_state,
-                offset=self._preview_layout.offset,
-                size=self._preview_layout.size,
-            )
+        if layout != self._legend_key:
+            self._legend_key = layout
+            self._overlay.draw_legend(layout)
 
-    def _render_frame(self, frame_state: FrameState, canvas_size: tuple[int, int]) -> None:
-        working_height = frame_state.geometry.working_size[1]
-        image_bgr = frame_state.display_bgr[-working_height:, :]
-        image_height, image_width = image_bgr.shape[:2]
+        detections_key = (detection_sequence, layout, target_state.mode, target_state.target_point)
+        if detections_key != self._detections_key:
+            self._detections_key = detections_key
+            started = time.perf_counter()
+            self._overlay.draw_detections(layout, frame_state, target_state)
+            self._profile.add("boxes", time.perf_counter() - started)
+
+        # Marks move without a new detection (manual target, beam travel, podium).
+        marks_key = (detection_sequence, layout, target_state.scene_offset_norm, target_state.beam_offset_norm)
+        if marks_key != self._marks_key:
+            self._marks_key = marks_key
+            started = time.perf_counter()
+            self._overlay.draw_marks(layout, frame_state, target_state)
+            self._profile.add("marks", time.perf_counter() - started)
+
+    def _render_frame(self, frame: np.ndarray, frame_sequence: int, canvas_size: tuple[int, int]) -> None:
+        started = time.perf_counter()
+        geometry = compute_geometry(frame_width=frame.shape[1], frame_height=frame.shape[0])
+        x0, y0 = geometry.working_origin
+        working_w, working_h = geometry.working_size
         # Leave a row under the video for the legend; anchor the video to the top
         # so spare height collects below, not as bands above and below.
         canvas_w, canvas_h = canvas_size
         layout = fit_preview_to_canvas(
-            image_size=(image_width, image_height),
+            image_size=(working_w, working_h),
             canvas_size=(canvas_w, max(canvas_h - LEGEND_HEIGHT, 1)),
         )
         self._preview_layout = PreviewLayout(offset=(layout.offset[0], 0), size=layout.size)
-        resized = cv2.resize(image_bgr, self._preview_layout.size, interpolation=cv2.INTER_LINEAR)
-        self._photo_image = bgr_to_photo_image(resized)
+
+        # The capture thread prepares frames for this spec; only right after a
+        # resize does the UI thread have to prepare one itself.
+        spec = DisplaySpec(crop=(x0, y0, working_w, working_h), size=self._preview_layout.size)
+        self.frame_worker.set_display_spec(spec)
+        display = self.frame_worker.latest_display()
+        # A display frame newer than the one polled is fine (it arrived in between).
+        if display is None or display.spec != spec or display.sequence < frame_sequence:
+            display = prepare_display(frame, spec, frame_sequence)
+        self._photo_image = self._photo_from_display(display)
         x, y = self._preview_layout.offset
         if self._frame_item is None:
             self.canvas.delete(self._placeholder)
@@ -554,7 +659,22 @@ class TkTrackingApp:
             self.canvas.itemconfigure(self._frame_item, image=self._photo_image)
             self.canvas.coords(self._frame_item, x, y)
         self.canvas.tag_lower(FRAME_TAG)
+        self._overlay_layout = OverlayLayout(
+            offset=self._preview_layout.offset,
+            size=self._preview_layout.size,
+            working_size=(working_w, working_h),
+        )
+        self._profile.add("frame", time.perf_counter() - started)
         self._fit_window_height_once(canvas_h)
+
+    def _photo_from_display(self, display: DisplayFrame) -> tk.PhotoImage:
+        global _ppm_supported
+        if _ppm_supported:
+            try:
+                return tk.PhotoImage(data=display.ppm, format="PPM")
+            except tk.TclError:
+                _ppm_supported = False
+        return bgr_to_photo_image(display.bgr)
 
     def _fit_window_height_once(self, canvas_h: int) -> None:
         """After the first frame, trim spare height under the video so no empty band is left.
@@ -631,6 +751,7 @@ class TkTrackingApp:
             return
         self._closed = True
         # Stop the worker before releasing the camera it is reading from.
+        self._save_settings()
         self.frame_worker.stop()
         self.video_source.release()
         self.root.destroy()

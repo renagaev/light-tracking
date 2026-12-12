@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from core.models import FrameGeometry, FrameState
+from core.screen_stabilizer import ScreenStabilizer, scene_center_of
 
 # Detector input as (height, width). The working ROI is ~8:3 (e.g. 960x360 at
 # 1080p), so 640 wide letterboxes to 640x240 and pads to 256. Exported
@@ -77,6 +78,7 @@ class TrackingEngine:
     _last_tv_boxes: list[list[float]] = field(default_factory=list, init=False, repr=False)
     _last_scene_center: tuple[int, int] | None = field(default=None, init=False, repr=False)
     _last_person_boxes: list[list[float]] | None = field(default=None, init=False, repr=False)
+    _screens: ScreenStabilizer = field(default_factory=ScreenStabilizer, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.model_path.endswith(".pt"):
@@ -109,8 +111,8 @@ class TrackingEngine:
         should_process = self.process_every_nth_frame <= 1 or frame_index % self.process_every_nth_frame == 1
         if should_process or self._last_display is None:
             self._process_working_roi(working_roi)
-            # A fresh copy per detection: the UI thread reads it while the next frame is captured.
-            self._last_display = working_roi.copy()
+            # A view is enough: camera frames are never written to after capture.
+            self._last_display = working_roi
 
         if self._last_scene_center is None:
             warnings.append("Scene center not available")
@@ -142,8 +144,10 @@ class TrackingEngine:
         detection_pairs = self._detect(working_roi)
         scene = choose_scene_center(detection_pairs)
         if scene is not None:
-            self._last_tv_boxes = [scene[0], scene[1]]
-            self._last_scene_center = scene[2]
+            # Screens are static: stabilise them so their detection noise does not
+            # shake the scene centre/scale (and with it the beam and pan/tilt).
+            self._last_tv_boxes = self._screens.update(scene[0], scene[1])
+            self._last_scene_center = scene_center_of(self._last_tv_boxes)
         self._last_person_boxes = [box for class_id, box in detection_pairs if class_id == PERSON_CLASS]
 
     def _detect(self, working_roi: np.ndarray) -> list[tuple[int, list[float]]]:
