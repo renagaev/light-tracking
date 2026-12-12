@@ -3,7 +3,8 @@
 Needs ultralytics (torch) once, on any machine where it is installed:
 
     python tools/compare_detectors.py sample.png
-    python tools/compare_detectors.py sample.png --model yolo26n
+    python tools/compare_detectors.py sample.png --model yolo26m
+    python tools/compare_detectors.py sample.png --full   # whole image, not the app ROI
 
 Crops the same working ROI as the app, runs ultralytics on ``<model>.pt`` and
 NativeDetector on the exported ``<model>_openvino_model`` (or ``.onnx``),
@@ -47,12 +48,17 @@ def main() -> None:
     parser.add_argument("image", help="full camera frame, e.g. sample.png")
     parser.add_argument("--model", default="yolo26s")
     parser.add_argument("--runs", type=int, default=20)
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="detect on the whole image instead of the app's working ROI (lower-right quarter)",
+    )
     args = parser.parse_args()
 
     frame = cv2.imread(args.image)
     if frame is None:
         parser.error(f"cannot read {args.image}")
-    roi = working_roi(frame)
+    roi = frame if args.full else working_roi(frame)
 
     exported = resolve_model_path(args.model)
     if exported.endswith(".pt"):

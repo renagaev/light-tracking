@@ -3,7 +3,7 @@
 Run once on the target machine (Intel Mac):
 
     python tools/export_model.py                # yolo26s.pt -> yolo26s_openvino_model/
-    python tools/export_model.py --model yolo26n
+    python tools/export_model.py --model yolo26m
     python tools/export_model.py --format onnx
     python tools/export_model.py --int8         # smaller/faster, slight accuracy loss
 

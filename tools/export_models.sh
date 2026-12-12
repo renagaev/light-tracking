@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 
 VENV=.venv-export
 PYTHON_VERSION=3.12
-MODELS=(yolo26s yolo26n)
+# yolo26n is not listed: it misses the stage TVs, so the scene centre is never found.
+MODELS=(yolo26s)
 
 if ! command -v uv >/dev/null 2>&1; then
     echo "uv not found: https://docs.astral.sh/uv/getting-started/installation/" >&2

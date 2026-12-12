@@ -17,7 +17,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--model",
         default="yolo26s",
-        help="model name (yolo26s, yolo26n) or path; for a name the OpenVINO/ONNX export is preferred",
+        help="model name (e.g. yolo26s) or path; for a name the OpenVINO/ONNX export is preferred",
     )
     return parser.parse_args(argv)
 
