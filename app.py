@@ -1,44 +1,48 @@
 from __future__ import annotations
 
-from pathlib import Path
+import argparse
+from time import perf_counter
 
 from core.calibration import CalibrationController
+from core.frame_worker import FrameWorker
 from core.light_controller import LightController
+from core.model_paths import resolve_model_path
 from core.tracking_engine import TrackingEngine
 from core.video_source import VideoSource
 from ui.tk_app import TkTrackingApp
-from time import time
-
-def _find_project_file(filename: str) -> str:
-    current = Path(__file__).resolve().parent
-    for directory in (current, *current.parents):
-        candidate = directory / filename
-        if candidate.exists():
-            return str(candidate)
-    return filename
 
 
-def build_app():
-    start = time()
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Light tracking")
+    parser.add_argument(
+        "--model",
+        default="yolo26s",
+        help="model name (yolo26s, yolo26n) or path; for a name the OpenVINO/ONNX export is preferred",
+    )
+    return parser.parse_args(argv)
+
+
+def build_app(argv=None):
+    args = parse_args(argv)
+    start = perf_counter()
     video_source = VideoSource()
-    video_loaded = time()
-    tracking_engine = TrackingEngine(model_path=_find_project_file("yolo26s.pt"))
-    engine_loaded = time()
+    video_loaded = perf_counter()
+    model_path = resolve_model_path(args.model)
+    tracking_engine = TrackingEngine(model_path=model_path)
+    engine_loaded = perf_counter()
 
-    print("video", video_loaded - start)
-    print("tracking", engine_loaded - video_loaded)
-    calibration = CalibrationController()
-    light_controller = LightController()
+    print(f"model: {model_path}")
+    print(f"video init: {video_loaded - start:.2f}s, model init: {engine_loaded - video_loaded:.2f}s")
     return TkTrackingApp(
+        frame_worker=FrameWorker(video_source, tracking_engine),
         video_source=video_source,
-        tracking_engine=tracking_engine,
-        calibration_controller=calibration,
-        light_controller=light_controller,
+        calibration_controller=CalibrationController(),
+        light_controller=LightController(),
     )
 
 
-def main():
-    app = build_app()
+def main(argv=None):
+    app = build_app(argv)
     app.run()
 
 

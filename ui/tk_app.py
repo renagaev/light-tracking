@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-import time
 import tkinter as tk
 from dataclasses import dataclass, replace
 from tkinter import ttk
 
+import cv2
 from PIL import Image, ImageTk
 
 from core.models import FrameState, TargetState
 from ui.overlays import draw_overlays
+
+# UI poll interval. Detection runs on FrameWorker's thread; the UI only picks up
+# the latest result, so this only bounds preview/OSC latency.
+UI_TICK_MS = 15
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,14 +90,14 @@ class TkTrackingApp:
     def __init__(
             self,
             *,
+            frame_worker,
             video_source,
-            tracking_engine,
             calibration_controller,
             light_controller,
             title: str = "Осветитель 3000",
     ) -> None:
+        self.frame_worker = frame_worker
         self.video_source = video_source
-        self.tracking_engine = tracking_engine
         self.calibration_controller = calibration_controller
         self.light_controller = light_controller
 
@@ -135,8 +139,6 @@ class TkTrackingApp:
         self.root.bind("<Down>", self._on_arrow_key)
         self.root.bind("<space>", self._on_space)
 
-        self._frame_index = 0
-        self._last_tick = time.perf_counter()
         self._latest_frame_state: FrameState | None = None
         self._latest_target_state = TargetState(
             mode="auto",
@@ -149,10 +151,12 @@ class TkTrackingApp:
         )
         self._photo_image: ImageTk.PhotoImage | None = None
         self._preview_layout = PreviewLayout(offset=(0, 0), size=(640, 240))
+        self._last_render_key: tuple | None = None
         self._closed = False
 
     def run(self) -> None:
         self._sync_mode()
+        self.frame_worker.start()
         self._schedule_next_frame()
         self.root.mainloop()
 
@@ -161,21 +165,24 @@ class TkTrackingApp:
 
     def _schedule_next_frame(self) -> None:
         if not self._closed:
-            self.root.after(15, self._update_frame)
+            self.root.after(UI_TICK_MS, self._update_frame)
 
     def _update_frame(self) -> None:
         try:
-            frame = self.video_source.read()
-        except RuntimeError as error:
-            self.status_var.set(str(error))
+            self._tick()
+        finally:
+            # Always reschedule: a transient camera/detection error must not freeze the UI loop.
+            self._schedule_next_frame()
+
+    def _tick(self) -> None:
+        sequence, frame_state, error, detection_fps = self.frame_worker.latest()
+        if error is not None:
+            self.status_var.set(error)
+        if frame_state is None:
             return
 
-        now = time.perf_counter()
-        fps = 1.0 / max(now - self._last_tick, 1e-6)
-        self._last_tick = now
-        self._frame_index += 1
-
-        frame_state = self.tracking_engine.process(frame, fps=fps, frame_index=self._frame_index)
+        # Calibration runs every tick (not only on new detections) so time-based
+        # behaviour such as the smooth move to the podium stays smooth.
         self._latest_frame_state = frame_state
         self._sync_mode()
 
@@ -187,33 +194,43 @@ class TkTrackingApp:
         )
 
         self._latest_target_state = target_state
-        self.status_var.set(build_status_text(target_state, light_output_enabled=self.light_output_var.get()))
+        if error is None:
+            self.status_var.set(build_status_text(target_state, light_output_enabled=self.light_output_var.get()))
         if target_state.pan_raw is None:
-            self.light_var.set("pan: --, tilt: --")
+            self.light_var.set(f"pan: --, tilt: -- | {detection_fps:.0f} fps")
         else:
-            self.light_var.set(f"pan: {target_state.pan_raw:.1f}, tilt: {target_state.tilt_raw:.1f}")
+            self.light_var.set(
+                f"pan: {target_state.pan_raw:.1f}, tilt: {target_state.tilt_raw:.1f} | {detection_fps:.0f} fps"
+            )
+
+        # Redraw only when something visible changed: a new detection frame,
+        # a moved target marker or a resized canvas.
+        canvas_size = (max(self.canvas.winfo_width(), 1), max(self.canvas.winfo_height(), 1))
+        render_key = (sequence, target_state.mode, target_state.target_point, canvas_size)
+        if render_key == self._last_render_key:
+            return
+        self._last_render_key = render_key
 
         working_image = self._working_view(frame_state)
         overlay_frame = replace(frame_state, display_bgr=working_image)
         rendered = draw_overlays(working_image, overlay_frame, target_state)
-        self._render_image(rendered)
-        self._schedule_next_frame()
+        self._render_image(rendered, canvas_size)
 
     def _working_view(self, frame_state: FrameState):
         working_height = frame_state.geometry.working_size[1]
         return frame_state.display_bgr[-working_height:, :].copy()
 
-    def _render_image(self, image_bgr) -> None:
-        image_rgb = image_bgr[:, :, ::-1]
-        image = Image.fromarray(image_rgb)
-        canvas_size = (max(self.canvas.winfo_width(), 1), max(self.canvas.winfo_height(), 1))
+    def _render_image(self, image_bgr, canvas_size: tuple[int, int]) -> None:
+        image_height, image_width = image_bgr.shape[:2]
         self._preview_layout = fit_preview_to_canvas(
-            image_size=(image.width, image.height),
+            image_size=(image_width, image_height),
             canvas_size=canvas_size,
         )
-        resampling = getattr(Image, "Resampling", Image)
-        resized = image.resize(self._preview_layout.size, resampling.BILINEAR)
-        self._photo_image = ImageTk.PhotoImage(image=resized)
+        # Resize and convert colours in OpenCV (SIMD-optimised) before handing
+        # a small RGB buffer to PIL/Tk.
+        resized = cv2.resize(image_bgr, self._preview_layout.size, interpolation=cv2.INTER_LINEAR)
+        image = Image.fromarray(cv2.cvtColor(resized, cv2.COLOR_BGR2RGB))
+        self._photo_image = ImageTk.PhotoImage(image=image)
         self.canvas.delete("all")
         self.canvas.create_image(
             self._preview_layout.offset[0],
@@ -276,5 +293,7 @@ class TkTrackingApp:
 
     def _on_close(self) -> None:
         self._closed = True
+        # Stop the worker before releasing the camera it is reading from.
+        self.frame_worker.stop()
         self.video_source.release()
         self.root.destroy()

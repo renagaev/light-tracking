@@ -1,0 +1,10 @@
+# Runtime (no torch). Detection runs on an exported OpenVINO model:
+# create it once with `pip install -r requirements-export.txt && python tools/export_model.py`.
+numpy
+scipy
+opencv-python
+cv2-enumerate-cameras
+supervision
+openvino
+pillow
+python-osc

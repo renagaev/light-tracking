@@ -7,6 +7,13 @@ import numpy as np
 
 from core.models import FrameGeometry, FrameState
 
+# Detector input as (height, width). The working ROI is ~8:3 (e.g. 960x360 at
+# 1080p), so 640 wide letterboxes to 640x240 and pads to 256. Exported
+# OpenVINO/ONNX models have a fixed input shape, so export must use the same value.
+DETECT_IMGSZ: tuple[int, int] = (256, 640)
+# COCO ids: 0 = person, 62 = tv.
+DETECT_CLASSES: tuple[int, ...] = (0, 62)
+
 
 def bbox_center(xyxy) -> tuple[int, int]:
     x1, y1, x2, y2 = xyxy
@@ -56,8 +63,12 @@ def choose_scene_center(detections) -> tuple[tuple[int, int, int, int], tuple[in
 @dataclass(slots=True)
 class TrackingEngine:
     model_path: str = "yolo26s.pt"
-    process_every_nth_frame: int = 2
+    # FrameWorker runs detection on the newest frame whenever it is free, so
+    # skipping frames here only adds latency.
+    process_every_nth_frame: int = 1
+    imgsz: tuple[int, int] = DETECT_IMGSZ
     _model: object = field(init=False, repr=False)
+    _native: bool = field(default=False, init=False, repr=False)
     _tracker: object = field(init=False, repr=False)
     _sv: object = field(init=False, repr=False)
     _box_annotator: object = field(init=False, repr=False)
@@ -70,10 +81,25 @@ class TrackingEngine:
 
     def __post_init__(self) -> None:
         import supervision as sv
-        from ultralytics import YOLO
 
         self._sv = sv
-        self._model = YOLO(self.model_path)
+        if self.model_path.endswith(".pt"):
+            # PyTorch weights need ultralytics + torch. Exported models below do not.
+            try:
+                from ultralytics import YOLO
+            except ImportError as error:
+                raise RuntimeError(
+                    f"{self.model_path} needs ultralytics/torch. Export the model "
+                    "(python tools/export_model.py) to run without torch."
+                ) from error
+
+            self._model = YOLO(self.model_path, task="detect")
+            self._native = False
+        else:
+            from core.detector import NativeDetector
+
+            self._model = NativeDetector(self.model_path)
+            self._native = True
         self._tracker = sv.ByteTrack()
         self._box_annotator = sv.BoxAnnotator(thickness=1)
         self._label_annotator = sv.LabelAnnotator(text_scale=0.4, text_padding=3)
@@ -95,11 +121,9 @@ class TrackingEngine:
         should_process = self.process_every_nth_frame <= 1 or frame_index % self.process_every_nth_frame == 1
         if should_process:
             self._process_working_roi(working_roi)
-            annotated_roi = roi.copy()
-            if self._last_annotated_roi is not None:
-                annotated_roi = self._last_annotated_roi.copy()
-        else:
-            annotated_roi = self._last_annotated_roi.copy() if self._last_annotated_roi is not None else roi.copy()
+        # A fresh array is built per detection, so the FrameState handed to the
+        # UI thread can share it without copying.
+        annotated_roi = self._last_annotated_roi if self._last_annotated_roi is not None else roi.copy()
 
         if self._last_scene_center is None:
             warnings.append("Scene center not available")
@@ -125,15 +149,9 @@ class TrackingEngine:
         )
 
     def _process_working_roi(self, working_roi: np.ndarray) -> None:
-        result = self._model(
-            working_roi,
-            verbose=False,
-            imgsz=640,
-            classes=[0, 62],
-        )[0]
-        detections = self._sv.Detections.from_ultralytics(result)
+        detections, names = self._detect(working_roi)
         detections = self._tracker.update_with_detections(detections)
-        labels = self._build_labels(detections, result.names)
+        labels = self._build_labels(detections, names)
 
         annotated_working = self._box_annotator.annotate(scene=working_roi.copy(), detections=detections)
         if len(labels) == len(detections):
@@ -165,12 +183,25 @@ class TrackingEngine:
         annotated_roi[annotated_roi.shape[0] - working_roi.shape[0]:, :] = annotated_working
         self._last_annotated_roi = annotated_roi
 
+    def _detect(self, working_roi: np.ndarray):
+        if self._native:
+            raw = self._model(working_roi, classes=DETECT_CLASSES)
+            detections = self._sv.Detections(xyxy=raw.xyxy, confidence=raw.confidence, class_id=raw.class_id)
+            return detections, self._model.names
+        result = self._model(
+            working_roi,
+            verbose=False,
+            imgsz=self.imgsz,
+            classes=list(DETECT_CLASSES),
+        )[0]
+        return self._sv.Detections.from_ultralytics(result), result.names
+
     def _build_labels(self, detections, names: dict[int, str]) -> list[str]:
         labels: list[str] = []
         if len(detections) == 0 or detections.class_id is None:
             return labels
         for index, class_id in enumerate(detections.class_id):
-            class_name = names[int(class_id)]
+            class_name = names.get(int(class_id), f"class {int(class_id)}")
             tracker_id = None
             if detections.tracker_id is not None and index < len(detections.tracker_id):
                 tracker_id = detections.tracker_id[index]
