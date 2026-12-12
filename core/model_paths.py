@@ -19,6 +19,7 @@ def resolve_model_path(model: str, *, root: Path = PROJECT_ROOT) -> str:
         return str(candidate) if candidate.exists() else model
 
     for path in (
+        root / f"{model}.mlpackage",
         root / f"{model}_openvino_model",
         root / f"{model}.onnx",
         root / f"{model}.pt",
