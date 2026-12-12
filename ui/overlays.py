@@ -30,3 +30,35 @@ def draw_overlays(image_bgr: np.ndarray, frame_state: FrameState, target_state: 
             # cv2.line(result, frame_state.scene_center, target_state.target_point, (0, 255, 255), 2)
 
     return result
+
+
+LIGHT_POINT_COLOR = (255, 0, 255)  # magenta, distinct from target (yellow) and scene centre (red)
+
+
+def light_point_px(frame_state: FrameState, target_state: TargetState) -> tuple[int, int] | None:
+    """Pixel where the fixture is aimed: inverse of CalibrationController's scene offset.
+
+    Differs from the target marker while the light waits for a lost person or
+    moves to the podium.
+    """
+    if frame_state.scene_center is None or target_state.scene_offset_norm is None:
+        return None
+    offset_x, offset_y = target_state.scene_offset_norm
+    scene_x, scene_y = frame_state.scene_center
+    return (
+        int(round(scene_x + offset_x * frame_state.tv_width)),
+        int(round(scene_y + offset_y * frame_state.tv_height)),
+    )
+
+
+def draw_light_point(image_bgr: np.ndarray, frame_state: FrameState, target_state: TargetState) -> np.ndarray:
+    point = light_point_px(frame_state, target_state)
+    if point is None:
+        return image_bgr
+    height, width = image_bgr.shape[:2]
+    # Keep the marker visible at the edge when the light aims outside the preview.
+    x = max(0, min(width - 1, point[0]))
+    y = max(0, min(height - 1, point[1]))
+    cv2.circle(image_bgr, (x, y), 14, LIGHT_POINT_COLOR, 2)
+    cv2.drawMarker(image_bgr, (x, y), LIGHT_POINT_COLOR, cv2.MARKER_CROSS, 20, 2)
+    return image_bgr

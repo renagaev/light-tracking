@@ -100,7 +100,10 @@ class TrackingEngine:
 
             self._model = NativeDetector(self.model_path)
             self._native = True
-        self._tracker = sv.ByteTrack()
+        # Tracking only adds "#id" to box labels. supervision >= 0.33 moved ByteTrack
+        # to the separate `trackers` package, so run without it when absent.
+        tracker_cls = getattr(sv, "ByteTrack", None)
+        self._tracker = tracker_cls() if tracker_cls is not None else None
         self._box_annotator = sv.BoxAnnotator(thickness=1)
         self._label_annotator = sv.LabelAnnotator(text_scale=0.4, text_padding=3)
         self._trace_annotator = sv.TraceAnnotator()
@@ -150,7 +153,8 @@ class TrackingEngine:
 
     def _process_working_roi(self, working_roi: np.ndarray) -> None:
         detections, names = self._detect(working_roi)
-        detections = self._tracker.update_with_detections(detections)
+        if self._tracker is not None:
+            detections = self._tracker.update_with_detections(detections)
         labels = self._build_labels(detections, names)
 
         annotated_working = self._box_annotator.annotate(scene=working_roi.copy(), detections=detections)

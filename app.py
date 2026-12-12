@@ -6,9 +6,9 @@ from time import perf_counter
 from core.calibration import CalibrationController
 from core.frame_worker import FrameWorker
 from core.light_controller import LightController
-from core.model_paths import resolve_model_path
+from core.model_paths import PROJECT_ROOT, resolve_model_path
 from core.tracking_engine import TrackingEngine
-from core.video_source import VideoSource
+from core.video_source import FileVideoSource, VideoSource
 from ui.tk_app import TkTrackingApp
 
 
@@ -19,13 +19,23 @@ def parse_args(argv=None):
         default="yolo26s",
         help="model name (e.g. yolo26s) or path; for a name the OpenVINO/ONNX export is preferred",
     )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="read frames from --source instead of the camera, send no OSC, draw the aim point",
+    )
+    parser.add_argument(
+        "--source",
+        default=str(PROJECT_ROOT / "sample.png"),
+        help="image or video file for --debug, framed like the camera (default: sample.png)",
+    )
     return parser.parse_args(argv)
 
 
 def build_app(argv=None):
     args = parse_args(argv)
     start = perf_counter()
-    video_source = VideoSource()
+    video_source = FileVideoSource(args.source) if args.debug else VideoSource()
     video_loaded = perf_counter()
     model_path = resolve_model_path(args.model)
     tracking_engine = TrackingEngine(model_path=model_path)
@@ -37,7 +47,9 @@ def build_app(argv=None):
         frame_worker=FrameWorker(video_source, tracking_engine),
         video_source=video_source,
         calibration_controller=CalibrationController(),
-        light_controller=LightController(),
+        # Debug has no fixture: the "Управлять" toggle is disabled, so nothing is ever sent.
+        light_controller=None if args.debug else LightController(),
+        debug=args.debug,
     )
 
 

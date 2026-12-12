@@ -8,7 +8,7 @@ import cv2
 from PIL import Image, ImageTk
 
 from core.models import FrameState, TargetState
-from ui.overlays import draw_overlays
+from ui.overlays import draw_light_point, draw_overlays
 
 # UI poll interval. Detection runs on FrameWorker's thread; the UI only picks up
 # the latest result, so this only bounds preview/OSC latency.
@@ -95,7 +95,12 @@ class TkTrackingApp:
             calibration_controller,
             light_controller,
             title: str = "Осветитель 3000",
+            debug: bool = False,
     ) -> None:
+        # Debug: input from a file and no fixture to control; the aim point is drawn instead.
+        self.debug = debug
+        if debug:
+            title = f"{title} [debug]"
         self.frame_worker = frame_worker
         self.video_source = video_source
         self.calibration_controller = calibration_controller
@@ -123,7 +128,10 @@ class TkTrackingApp:
             variable=self.mode_var,
             command=self._sync_mode,
         ).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Checkbutton(controls, text="Управлять", variable=self.light_output_var).pack(side=tk.LEFT, padx=(16, 0))
+        light_toggle = ttk.Checkbutton(controls, text="Управлять", variable=self.light_output_var)
+        light_toggle.pack(side=tk.LEFT, padx=(16, 0))
+        if debug:
+            light_toggle.state(["disabled"])
 
         ttk.Label(controls, textvariable=self.status_var).pack(side=tk.LEFT, padx=(16, 0))
         ttk.Label(controls, textvariable=self.light_var).pack(side=tk.RIGHT)
@@ -207,6 +215,9 @@ class TkTrackingApp:
         # a moved target marker or a resized canvas.
         canvas_size = (max(self.canvas.winfo_width(), 1), max(self.canvas.winfo_height(), 1))
         render_key = (sequence, target_state.mode, target_state.target_point, canvas_size)
+        if self.debug:
+            # The aim point moves on its own while waiting / going to the podium.
+            render_key += (target_state.scene_offset_norm,)
         if render_key == self._last_render_key:
             return
         self._last_render_key = render_key
@@ -214,6 +225,8 @@ class TkTrackingApp:
         working_image = self._working_view(frame_state)
         overlay_frame = replace(frame_state, display_bgr=working_image)
         rendered = draw_overlays(working_image, overlay_frame, target_state)
+        if self.debug:
+            rendered = draw_light_point(rendered, overlay_frame, target_state)
         self._render_image(rendered, canvas_size)
 
     def _working_view(self, frame_state: FrameState):
