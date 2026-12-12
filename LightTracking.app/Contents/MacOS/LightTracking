@@ -1,0 +1,10 @@
+#!/bin/zsh
+PROJECT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$PROJECT_DIR"
+
+if [ ! -f "$PROJECT_DIR/.venv/bin/python" ]; then
+    osascript -e 'display alert "Ошибка запуска LightTracking" message "Виртуальное окружение .venv не найдено в папке проекта." as critical'
+    exit 1
+fi
+
+exec "$PROJECT_DIR/.venv/bin/python" "main.py"
