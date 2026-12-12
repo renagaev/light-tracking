@@ -193,6 +193,8 @@ class TkTrackingApp:
 
         ensure_tcl_tk_library()
         self.root = tk.Tk()
+        icon = tk.PhotoImage(file="icon.png")
+        self.root.iconphoto(True, icon)
         self.root.title(f"{title} — debug" if debug else title)
         self.root.configure(bg=theme.BG)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
