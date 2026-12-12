@@ -22,6 +22,7 @@ class FrameState:
     tv_height: float
     tv_width: float
     tv_centers: list[tuple[int, int]] = field(default_factory=list)
+    tv_boxes: list[list[float]] = field(default_factory=list)
     scene_center: tuple[int, int] | None = None
     person_boxes: list[tuple[int, int, int, int]] | None = None
     warnings: list[str] = field(default_factory=list)
