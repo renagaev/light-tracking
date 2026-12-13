@@ -30,15 +30,17 @@ class DisplayFrame:
 
 def prepare_display(frame: np.ndarray, spec: DisplaySpec, sequence: int) -> DisplayFrame:
     x, y, w, h = spec.crop
-    resized = cv2.resize(frame[y: y + h, x: x + w], spec.size, interpolation=cv2.INTER_LINEAR)
+    crop = frame[y: y + h, x: x + w]
+    resized = crop if (w, h) == spec.size else cv2.resize(crop, spec.size, interpolation=cv2.INTER_LINEAR)
     rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
     header = b"P6 %d %d 255\n" % spec.size
-    return DisplayFrame(sequence=sequence, spec=spec, ppm=header + rgb.tobytes(), bgr=resized)
+    return DisplayFrame(sequence=sequence, spec=spec, ppm=b"".join((header, memoryview(rgb))), bgr=resized)
 
 
-def _ema(previous: float, value: float) -> float:
-    """Exponential moving average keeps the displayed FPS readable."""
-    return value if previous == 0.0 else previous * 0.9 + value * 0.1
+def _smooth_fps(previous: float, interval: float) -> float:
+    """Smooth frame durations before inverting, so bursts do not inflate FPS."""
+    period = interval if previous == 0.0 else 0.9 / previous + 0.1 * interval
+    return 1.0 / max(period, 1e-6)
 
 
 class FrameWorker:
@@ -63,6 +65,9 @@ class FrameWorker:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
 
+        # A single replaceable slot for detection. The UI gets the same frame
+        # later, together with its preview, so Tk never duplicates in-flight work.
+        self._pending: tuple[int, np.ndarray, float] | None = None
         self._frame: np.ndarray | None = None
         self._frame_sequence = 0
         self._camera_fps = 0.0
@@ -115,7 +120,7 @@ class FrameWorker:
             return self._sequence, self._latest, self._capture_error or self._detection_error, self._detection_fps
 
     def _capture_loop(self) -> None:
-        last_tick = time.perf_counter()
+        last_tick = None
         while not self._stop.is_set():
             try:
                 frame = self._video_source.read()
@@ -125,39 +130,42 @@ class FrameWorker:
                 self._stop.wait(self._retry_delay)
                 continue
             now = time.perf_counter()
-            fps = 1.0 / max(now - last_tick, 1e-6)
+            interval = now - last_tick if last_tick is not None else None
             last_tick = now
-            with self._lock:
+            with self._new_frame:
                 spec, sequence = self._display_spec, self._frame_sequence + 1
+                self._pending = (sequence, frame, now)
+                self._new_frame.notify()
             # Outside the lock: OpenCV releases the GIL here, so this runs in
             # parallel with the Tk thread.
             display = prepare_display(frame, spec, sequence) if spec is not None else None
-            with self._new_frame:
+            with self._lock:
                 # OpenCV returns a new array per read, so the UI and detection
                 # threads can keep using the previous one safely.
                 self._frame = frame
                 self._frame_sequence = sequence
                 if display is not None:
                     self._display = display
-                self._camera_fps = _ema(self._camera_fps, fps)
+                if interval is not None:
+                    self._camera_fps = _smooth_fps(self._camera_fps, interval)
                 self._capture_error = None
-                self._new_frame.notify_all()
 
     def _detect_loop(self) -> None:
-        processed = 0
-        last_tick = time.perf_counter()
+        last_tick = None
         while not self._stop.is_set():
             with self._new_frame:
-                while self._frame_sequence == processed and not self._stop.is_set():
+                while self._pending is None and not self._stop.is_set():
                     self._new_frame.wait(0.5)
                 if self._stop.is_set():
                     return
-                frame, processed = self._frame, self._frame_sequence
+                processed, frame, captured_at = self._pending
+                self._pending = None
 
             now = time.perf_counter()
-            fps = 1.0 / max(now - last_tick, 1e-6)
+            interval = now - last_tick if last_tick is not None else None
             last_tick = now
             try:
+                fps = 1.0 / max(interval, 1e-6) if interval is not None else 0.0
                 frame_state = self._tracking_engine.process(frame, fps=fps, frame_index=processed)
             except Exception as error:  # noqa: BLE001 - keep the worker alive, surface error in UI
                 with self._lock:
@@ -165,8 +173,12 @@ class FrameWorker:
                 self._stop.wait(self._retry_delay)
                 continue
 
+            frame_state.captured_at = captured_at
+            frame_state.detection_started_at = now
+            frame_state.detected_at = time.perf_counter()
             with self._lock:
                 self._latest = frame_state
                 self._sequence += 1
-                self._detection_fps = _ema(self._detection_fps, fps)
+                if interval is not None:
+                    self._detection_fps = _smooth_fps(self._detection_fps, interval)
                 self._detection_error = None

@@ -1,0 +1,8 @@
+# Intel macOS, Python 3.12 with Tk. No OpenVINO or PyTorch required for inference.
+numpy<=2.3.5
+scipy
+opencv-python>=4.8,<5
+cv2-enumerate-cameras
+python-osc
+coremltools==9.0
+Pillow

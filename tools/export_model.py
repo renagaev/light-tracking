@@ -1,10 +1,11 @@
-"""Export YOLO weights to OpenVINO (default) or ONNX for faster CPU inference.
+"""Export YOLO weights to OpenVINO (default), Core ML or ONNX.
 
 Run once on the target machine (Intel Mac):
 
     python tools/export_model.py                # yolo26s.pt -> yolo26s_openvino_model/
     python tools/export_model.py --model yolo26m
     python tools/export_model.py --format onnx
+    python tools/export_model.py --format coreml  # needs coremltools, use Linux or macOS
     python tools/export_model.py --int8         # smaller/faster, slight accuracy loss
 
 OpenVINO IR is platform independent: one export runs on Windows x86,
@@ -16,7 +17,9 @@ The app picks up the exported model automatically (see core/model_paths.py).
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,7 +31,7 @@ from core.tracking_engine import DETECT_IMGSZ  # noqa: E402
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", default="yolo26s", help="weights name or .pt path (default: yolo26s)")
-    parser.add_argument("--format", choices=("openvino", "onnx"), default="openvino")
+    parser.add_argument("--format", choices=("openvino", "onnx", "coreml"), default="openvino")
     parser.add_argument(
         "--int8",
         action="store_true",
@@ -42,6 +45,21 @@ def main() -> None:
     weights = Path(args.model)
     if weights.suffix != ".pt":
         weights = ROOT / f"{args.model}.pt"
+
+    if args.format == "coreml":
+        if args.int8 or args.fp32:
+            parser.error("Core ML export uses FP16. Omit --int8 and --fp32.")
+        h, w = DETECT_IMGSZ
+        target = weights.with_name(f"{weights.stem}-{w}x{h}.mlpackage")
+        if target.exists():
+            parser.error(f"{target} already exists. Move it before re-exporting.")
+        # Ultralytics writes beside the weights. Keep an existing square export intact.
+        with tempfile.TemporaryDirectory(dir=weights.parent) as tmp:
+            local = shutil.copy2(weights, tmp)
+            exported = YOLO(local).export(format="coreml", imgsz=[h, w], quantize=16, batch=1)
+            Path(exported).rename(target)
+        print(f"Exported: {target}")
+        return
 
     model = YOLO(str(weights))
     options = {"format": args.format, "imgsz": list(DETECT_IMGSZ)}

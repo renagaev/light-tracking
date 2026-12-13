@@ -1,4 +1,4 @@
-"""Torch-free YOLO inference on Core ML, OpenVINO (preferred), or ONNX Runtime.
+"""Torch-free YOLO inference on Core ML, OpenVINO, or ONNX Runtime.
 
 Only exported models are supported here (``*.mlpackage``, ``*.mlmodel``,
 ``*_openvino_model/`` directory, ``.xml`` or ``.onnx``). Export them once with
@@ -114,6 +114,15 @@ def postprocess(
         class_id = preds[:, 5].astype(int)
         keep = confidence >= conf_threshold
     else:
+        # Raw YOLO output is channel-first. Only gather anchors where a requested
+        # class can pass. Still take the argmax over ALL classes on those anchors:
+        # a higher-scoring unrelated class must not turn into a person or TV.
+        if classes is not None:
+            candidates = np.zeros(preds.shape[1], dtype=bool)
+            for cls in classes:
+                if 0 <= cls < preds.shape[0] - 4:
+                    candidates |= preds[4 + cls] >= conf_threshold
+            preds = preds[:, candidates]
         preds = preds.T  # (N, 4 + nc)
         scores = preds[:, 4:]
         class_id = scores.argmax(axis=1)

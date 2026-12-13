@@ -26,6 +26,10 @@ class FrameState:
     scene_center: tuple[int, int] | None = None
     person_boxes: list[tuple[int, int, int, int]] | None = None
     warnings: list[str] = field(default_factory=list)
+    # Monotonic timestamps set by FrameWorker, starting when read() returns.
+    captured_at: float = 0.0
+    detection_started_at: float = 0.0
+    detected_at: float = 0.0
 
 
 @dataclass(slots=True)

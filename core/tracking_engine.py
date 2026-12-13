@@ -99,6 +99,10 @@ class TrackingEngine:
             self._model = NativeDetector(self.model_path)
             self._native = True
 
+    @property
+    def input_hw(self) -> tuple[int, int]:
+        return self._model.input_hw if self._native else self.imgsz
+
     def process(self, frame_bgr: np.ndarray, fps: float, frame_index: int) -> FrameState:
         frame_height, frame_width = frame_bgr.shape[:2]
         geometry = compute_geometry(frame_width=frame_width, frame_height=frame_height)

@@ -154,11 +154,12 @@ class UiProfile:
     def report(self) -> None:
         if not self.enabled or time.perf_counter() - self._since < self.INTERVAL:
             return
+        elapsed = time.perf_counter() - self._since
         parts = []
         for name, values in self._samples.items():
             ordered = sorted(values)
-            p95 = ordered[int(len(ordered) * 0.95) - 1] if len(ordered) > 1 else ordered[0]
-            parts.append(f"{name}: {len(values) / self.INTERVAL:.0f}/s avg {sum(values) / len(values) * 1000:.1f} ms p95 {p95 * 1000:.1f} ms")
+            p95 = ordered[-1 - len(ordered) // 20]
+            parts.append(f"{name}: {len(values) / elapsed:.0f}/s avg {sum(values) / len(values) * 1000:.1f} ms p95 {p95 * 1000:.1f} ms")
         print("[ui] " + " | ".join(parts), flush=True)
         self._samples.clear()
         self._since = time.perf_counter()
@@ -532,6 +533,10 @@ class TkTrackingApp:
 
         # Calibration runs every tick (not only on new detections) so time-based
         # behaviour such as the smooth move to the podium stays smooth.
+        if self._profile.enabled and frame_state is not self._latest_frame_state:
+            self._profile.add("wait", frame_state.detection_started_at - frame_state.captured_at)
+            self._profile.add("detect", frame_state.detected_at - frame_state.detection_started_at)
+            self._profile.add("read-to-ui", time.perf_counter() - frame_state.captured_at)
         self._latest_frame_state = frame_state
         self._sync_mode()
         target_state = self.calibration_controller.build_target_state(frame_state)

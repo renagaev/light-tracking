@@ -18,7 +18,7 @@ def get_backend():
         return cv2.CAP_ANY
 
 class VideoSource:
-    def __init__(self, source=0):
+    def __init__(self, source=0, *, fps: int | None = None):
         # Imported here so debug mode (FileVideoSource) works without camera libraries.
         from cv2_enumerate_cameras import enumerate_cameras
 
@@ -33,6 +33,12 @@ class VideoSource:
         self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
         if not self._capture.isOpened():
             raise RuntimeError("Could not open video source")
+        if fps is not None and not self._capture.set(cv2.CAP_PROP_FPS, fps):
+            print(f"camera: request for {fps} fps rejected, using device setting")
+        width = self._capture.get(cv2.CAP_PROP_FRAME_WIDTH)
+        height = self._capture.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        reported = self._capture.get(cv2.CAP_PROP_FPS)
+        print(f"camera: {width:.0f}x{height:.0f}, reported {reported:g} fps")
 
     def read(self):
         ok, frame = self._capture.read()
