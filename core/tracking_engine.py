@@ -40,7 +40,7 @@ def compute_geometry(*, frame_width: int, frame_height: int) -> FrameGeometry:
 def choose_scene_center(detections) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], tuple[
     int, int]] | None:
     tv_boxes = [box for class_id, box in detections if int(class_id) == TV_CLASS]
-    tv_boxes = [box for box in tv_boxes if box[2] - box[0] > 50] # фильтруем узкие тв
+    tv_boxes = [box for box in tv_boxes if box[2] - box[0] > 50 and box[2] - box[0] < 200] # фильтруем узкие тв
     if len(tv_boxes) < 2:
         return None
 
